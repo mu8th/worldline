@@ -33,6 +33,9 @@ from .rng import Rng
 
 MICROS = 1_000_000
 
+#: Subtracted from an urgent timer's sequence number so it sorts first.
+_URGENT = 1 << 62
+
 #: Reasons :meth:`SimLoop.run_until` can return.
 IDLE = "idle"  # nothing left to run and no timer pending
 DEADLINE = "deadline"  # virtual time reached the requested instant
@@ -119,18 +122,26 @@ class SimLoop(asyncio.AbstractEventLoop):
     def call_at(self, when, callback, *args, context=None) -> asyncio.TimerHandle:
         return self._schedule(max(self._now_us, round(when * MICROS)), callback, args, context)
 
-    def call_at_us(self, when_us: int, callback, *args) -> asyncio.TimerHandle:
-        """Schedule at an absolute virtual time given in integer microseconds."""
-        return self._schedule(max(self._now_us, when_us), callback, args, None)
+    def call_at_us(self, when_us: int, callback, *args, urgent: bool = False):
+        """Schedule at an absolute virtual time given in integer microseconds.
 
-    def _schedule(self, when_us: int, callback, args, context) -> asyncio.TimerHandle:
+        An ``urgent`` timer fires before every ordinary timer due at the same
+        instant, however late it was requested. The world schedules faults
+        this way: a fault injected halfway through a run then lands in exactly
+        the place it would have had if it had been in the plan from the start,
+        so the two runs stay identical.
+        """
+        return self._schedule(max(self._now_us, when_us), callback, args, None, urgent)
+
+    def _schedule(self, when_us: int, callback, args, context, urgent: bool = False):
         self._check_closed()
         handle = events.TimerHandle(when_us / MICROS, callback, args, self, context)
         handle._scheduled = True
         # The sequence number breaks ties, so equal deadlines fire in the order
         # they were requested and heapq never has to compare two handles.
         self._seq += 1
-        heapq.heappush(self._timers, (when_us, self._seq, handle))
+        order = self._seq - _URGENT if urgent else self._seq
+        heapq.heappush(self._timers, (when_us, order, handle))
         return handle
 
     def _timer_handle_cancelled(self, handle: asyncio.TimerHandle) -> None:

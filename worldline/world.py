@@ -318,12 +318,16 @@ class World:
         return reason
 
     def at(self, when_us: int, callback: Callable[..., Any], *args: Any) -> asyncio.TimerHandle:
-        """Call ``callback(*args)`` at an absolute virtual time."""
-        return self.loop.call_at_us(when_us, callback, *args)
+        """Call ``callback(*args)`` at an absolute virtual time.
+
+        The environment acts first: a callback scheduled here runs before
+        anything a process scheduled for the same instant.
+        """
+        return self.loop.call_at_us(when_us, callback, *args, urgent=True)
 
     def after(self, delay_us: int, callback: Callable[..., Any], *args: Any) -> asyncio.TimerHandle:
-        """Call ``callback(*args)`` after a delay."""
-        return self.loop.call_at_us(self.loop._now_us + delay_us, callback, *args)
+        """Call ``callback(*args)`` after a delay (see :meth:`at`)."""
+        return self.loop.call_at_us(self.loop._now_us + delay_us, callback, *args, urgent=True)
 
     def close(self) -> None:
         """Stop every process and release the loop. The trace stays readable."""

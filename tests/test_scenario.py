@@ -91,6 +91,41 @@ def test_stopping_early_skips_the_final_check():
     assert partial.ok and partial.stats["virtual_us"] == 5_000
 
 
+def test_session_with_injected_faults_equals_a_fresh_run_of_the_final_plan():
+    scenario = Relay()
+    calm = scenario.plan(3).with_(faults=())
+    session = scenario.open(3, calm)
+    session.advance(40_000)
+    session.inject(Fault(95_000, "crash", (0, 30_000)))
+    session.advance(90_000)
+    assert session.now_us == 90_000 and not session.finished
+    session.inject(Fault(95_000, "isolate", (1, 10_000)))  # same instant as the crash
+    session.inject(Fault(200_000, "loss", (300_000, 50_000)))
+    stepped = session.advance()
+    assert session.finished and len(session.plan.faults) == 3
+    session.close()
+
+    fresh = scenario.run(3, session.plan, keep_trace=True)
+    assert fresh.fingerprint == stepped.fingerprint
+    assert fresh.trace == stepped.trace
+    assert not fresh.ok and fresh.violation == stepped.violation
+
+    with pytest.raises(ValueError, match="already at"):
+        again = scenario.open(3, calm)
+        again.advance(50_000)
+        again.inject(Fault(50_000, "heal"))
+
+
+def test_session_steps_add_up_to_one_run():
+    scenario = Relay()
+    whole = scenario.run(8, keep_trace=True)
+    session = scenario.open(8)
+    for until_us in range(25_000, scenario.duration_us + 1, 25_000):
+        partial = session.advance(until_us)
+    session.close()
+    assert partial.fingerprint == whole.fingerprint and partial.violation == whole.violation
+
+
 def test_plan_round_trips_through_json():
     plan = Plan(
         faults=(Fault(1_000, "partition", (((0,), (1, 2)), 5_000)), Fault(9_000, "heal")),

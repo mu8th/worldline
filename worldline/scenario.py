@@ -27,6 +27,7 @@ from typing import Any
 
 from .disk import DiskConfig
 from .faults import CHAOS, Fault, FaultProfile, generate, install, schedule_from_json
+from .faults import apply as apply_fault
 from .history import Op
 from .loop import STEPS
 from .network import NetConfig
@@ -184,35 +185,100 @@ class Scenario(ABC):
         ``until_us`` stops the run early (for stepping through it); the final
         checks are skipped when the run did not reach the plan's duration.
         """
-        plan = plan if plan is not None else self.plan(seed)
-        world = World(seed, net=plan.net, disk=self.disk, keep_trace=keep_trace)
+        session = Session(self, seed, plan, keep_trace=keep_trace)
         try:
-            state = self.build(world, plan)
-            install(world, plan.faults)
-            end_us = plan.duration_us if until_us is None else min(until_us, plan.duration_us)
-            reason = world.run(until_us=end_us, max_steps=self.max_steps)
+            return session.advance(until_us)
+        finally:
+            session.close()
+
+    def open(self, seed: int, plan: Plan | None = None, *, keep_trace: bool = True) -> Session:
+        """Start a run that can be stepped and have faults injected as it goes."""
+        return Session(self, seed, plan, keep_trace=keep_trace)
+
+
+class Session:
+    """One run, held open so it can be advanced a step at a time.
+
+    ``advance`` moves virtual time forward; ``inject`` adds a fault to the
+    future. A session that had faults injected along the way produces exactly
+    the trace a fresh ``run(seed, session.plan)`` would: injecting only edits
+    the plan, and faults are scheduled so that their place in the order of
+    events does not depend on when they were added.
+    """
+
+    def __init__(
+        self, scenario: Scenario, seed: int, plan: Plan | None = None, *, keep_trace: bool = True
+    ) -> None:
+        self.scenario = scenario
+        self.seed = seed
+        self.plan = plan if plan is not None else scenario.plan(seed)
+        self.keep_trace = keep_trace
+        self.world = World(seed, net=self.plan.net, disk=scenario.disk, keep_trace=keep_trace)
+        self.state = scenario.build(self.world, self.plan)
+        install(self.world, self.plan.faults)
+        self._steps_left = scenario.max_steps
+        self._checked = False
+
+    @property
+    def now_us(self) -> int:
+        return self.world.now_us
+
+    @property
+    def finished(self) -> bool:
+        """True once the run can go no further: it failed or reached its duration."""
+        return self.world.violation is not None or self.world.now_us >= self.plan.duration_us
+
+    def inject(self, fault: Fault) -> None:
+        """Add a fault to the rest of the run. Its time must be in the future."""
+        if fault.at_us <= self.world.now_us:
+            raise ValueError(
+                f"cannot inject a fault at {fault.at_us} us: the run is already at "
+                f"{self.world.now_us} us"
+            )
+        # A stable sort keeps faults that share an instant in the order they
+        # were added, which is the order a fresh run of this plan fires them.
+        faults = sorted((*self.plan.faults, fault), key=lambda f: f.at_us)
+        self.plan = self.plan.with_(faults=tuple(faults))
+        self.world.at(fault.at_us, apply_fault, self.world, fault)
+
+    def advance(self, until_us: int | None = None) -> RunResult:
+        """Run up to ``until_us`` (default: the plan's full duration)."""
+        scenario, world, plan = self.scenario, self.world, self.plan
+        end_us = plan.duration_us if until_us is None else min(until_us, plan.duration_us)
+        if world.violation is None and (end_us > world.now_us or world.loop.steps == 0):
+            before = world.loop.steps
+            reason = world.run(until_us=end_us, max_steps=self._steps_left)
+            self._steps_left -= world.loop.steps - before
             if reason == STEPS:
                 world.fail(
                     "livelock",
-                    f"the run was still busy after {self.max_steps:,} callbacks",
+                    f"the run was still busy after {scenario.max_steps:,} callbacks",
                     "Some process is spinning without letting virtual time advance.",
                 )
-            if world.violation is None and end_us >= plan.duration_us:
-                self.check(world, state)
-            return RunResult(
-                scenario=self.name,
-                seed=seed,
-                plan=plan,
-                violation=world.violation,
-                fingerprint=world.trace.fingerprint(),
-                stats=world.stats(),
-                summary=self.summarize(world, state),
-                names={pid: proc.name for pid, proc in world.procs.items()},
-                trace=world.trace.events if keep_trace else None,
-                history=list(world.history.ops) if keep_trace else None,
-            )
-        finally:
-            world.close()
+        if world.violation is None and world.now_us >= plan.duration_us and not self._checked:
+            self._checked = True
+            scenario.check(world, self.state)
+        return self.result()
+
+    def result(self) -> RunResult:
+        """The run so far."""
+        world = self.world
+        keep = self.keep_trace
+        return RunResult(
+            scenario=self.scenario.name,
+            seed=self.seed,
+            plan=self.plan,
+            violation=world.violation,
+            fingerprint=world.trace.fingerprint(),
+            stats=world.stats(),
+            summary=self.scenario.summarize(world, self.state),
+            names={pid: proc.name for pid, proc in world.procs.items()},
+            trace=world.trace.events if keep else None,
+            history=list(world.history.ops) if keep else None,
+        )
+
+    def close(self) -> None:
+        self.world.close()
 
 
 # ── Registry ──────────────────────────────────────────────────────────────
