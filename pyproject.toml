@@ -1,0 +1,26 @@
+[project]
+name = "worldline"
+version = "0.1.0"
+description = "Deterministic simulation testing for asyncio services"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Muath Alsawaier" }]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff>=0.6"]
+
+[project.scripts]
+worldline = "worldline.cli:main"
+
+[project.urls]
+Repository = "https://github.com/mu8th/worldline"
+
+[tool.setuptools.packages.find]
+include = ["worldline*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"
