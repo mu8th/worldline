@@ -38,12 +38,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from .rng import Rng
-
-if TYPE_CHECKING:
-    from .world import World
+from .world import FAULT_RANK, World
 
 KINDS = frozenset(
     {"crash", "restart", "partition", "isolate", "heal", "cut", "mend", "loss", "latency"}
@@ -127,7 +125,19 @@ def schedule_from_json(data: Sequence[Sequence[Any]]) -> list[Fault]:
 def install(world: World, faults: Sequence[Fault]) -> None:
     """Arrange for every fault in the schedule to fire at its time."""
     for fault in faults:
-        world.at(fault.at_us, apply, world, fault)
+        install_one(world, fault)
+
+
+def install_one(world: World, fault: Fault) -> None:
+    """Arrange for one fault to fire at its time, before anything else due then.
+
+    Installed before a run starts, a plan's faults would come first among the
+    world's callbacks at their instant anyway. A fault injected into a running
+    session is requested after the callbacks earlier faults left behind (a
+    timed restart, say); the rank puts it ahead of them, where a fresh run of
+    the same plan has it.
+    """
+    world.loop.call_at_us(fault.at_us, apply, world, fault, rank=FAULT_RANK)
 
 
 def apply(world: World, fault: Fault) -> None:

@@ -46,6 +46,12 @@ CLIENT_ID_BASE = 100
 NODE = "node"
 CLIENT = "client"
 
+#: Timer ranks (see :meth:`SimLoop.call_at_us`). At one instant the faults of
+#: the plan act first, then the rest of the environment (a timed restart, say),
+#: then the processes.
+ENVIRONMENT_RANK = 1
+FAULT_RANK = 2
+
 
 @dataclass(frozen=True)
 class Violation:
@@ -321,13 +327,14 @@ class World:
         """Call ``callback(*args)`` at an absolute virtual time.
 
         The environment acts first: a callback scheduled here runs before
-        anything a process scheduled for the same instant.
+        anything a process scheduled for the same instant (and after the
+        plan's faults, which :func:`worldline.faults.install_one` puts first).
         """
-        return self.loop.call_at_us(when_us, callback, *args, urgent=True)
+        return self.loop.call_at_us(when_us, callback, *args, rank=ENVIRONMENT_RANK)
 
     def after(self, delay_us: int, callback: Callable[..., Any], *args: Any) -> asyncio.TimerHandle:
         """Call ``callback(*args)`` after a delay (see :meth:`at`)."""
-        return self.loop.call_at_us(self.loop._now_us + delay_us, callback, *args, urgent=True)
+        return self.at(self.loop._now_us + delay_us, callback, *args)
 
     def close(self) -> None:
         """Stop every process and release the loop. The trace stays readable."""

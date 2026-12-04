@@ -33,8 +33,9 @@ from .rng import Rng
 
 MICROS = 1_000_000
 
-#: Subtracted from an urgent timer's sequence number so it sorts first.
-_URGENT = 1 << 62
+#: Subtracted from a timer's sequence number once per rank, so that at one
+#: instant every timer of a higher rank sorts before every timer of a lower one.
+_RANK_STEP = 1 << 62
 
 #: Reasons :meth:`SimLoop.run_until` can return.
 IDLE = "idle"  # nothing left to run and no timer pending
@@ -122,25 +123,26 @@ class SimLoop(asyncio.AbstractEventLoop):
     def call_at(self, when, callback, *args, context=None) -> asyncio.TimerHandle:
         return self._schedule(max(self._now_us, round(when * MICROS)), callback, args, context)
 
-    def call_at_us(self, when_us: int, callback, *args, urgent: bool = False):
+    def call_at_us(self, when_us: int, callback, *args, rank: int = 0):
         """Schedule at an absolute virtual time given in integer microseconds.
 
-        An ``urgent`` timer fires before every ordinary timer due at the same
-        instant, however late it was requested. The world schedules faults
-        this way: a fault injected halfway through a run then lands in exactly
-        the place it would have had if it had been in the plan from the start,
-        so the two runs stay identical.
+        Timers due at the same instant fire highest ``rank`` first, however
+        late they were requested, and in the order requested within a rank.
+        Ordinary timers have rank 0. The world gives faults the highest rank:
+        a fault injected halfway through a run then lands in exactly the place
+        it would have had if it had been in the plan from the start, so the two
+        runs stay identical.
         """
-        return self._schedule(max(self._now_us, when_us), callback, args, None, urgent)
+        return self._schedule(max(self._now_us, when_us), callback, args, None, rank)
 
-    def _schedule(self, when_us: int, callback, args, context, urgent: bool = False):
+    def _schedule(self, when_us: int, callback, args, context, rank: int = 0):
         self._check_closed()
         handle = events.TimerHandle(when_us / MICROS, callback, args, self, context)
         handle._scheduled = True
         # The sequence number breaks ties, so equal deadlines fire in the order
         # they were requested and heapq never has to compare two handles.
         self._seq += 1
-        order = self._seq - _URGENT if urgent else self._seq
+        order = self._seq - rank * _RANK_STEP
         heapq.heappush(self._timers, (when_us, order, handle))
         return handle
 

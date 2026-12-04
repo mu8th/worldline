@@ -46,7 +46,8 @@ class Op:
     result: Any = None
 
     def to_json(self) -> list[Any]:
-        return [self.id, self.client, self.kind, self.key, self.arg, self.invoke_us,
+        arg = list(self.arg) if isinstance(self.arg, tuple) else self.arg
+        return [self.id, self.client, self.kind, self.key, arg, self.invoke_us,
                 -1 if self.complete_us is None else self.complete_us, self.outcome, self.result]
 
 

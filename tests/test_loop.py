@@ -40,6 +40,18 @@ def test_timers_fire_in_time_order_then_request_order():
     assert loop.now_us == 200_000
 
 
+def test_at_one_instant_a_higher_rank_fires_first_however_late_it_was_requested():
+    loop = SimLoop()
+    fired: list[str] = []
+    loop.call_at_us(1_000, fired.append, "rank 0, first")
+    loop.call_at_us(1_000, fired.append, "rank 1, first", rank=1)
+    loop.call_at_us(1_000, fired.append, "rank 0, second")
+    loop.call_at_us(1_000, fired.append, "rank 2", rank=2)
+    loop.call_at_us(1_000, fired.append, "rank 1, second", rank=1)
+    loop.run_until(None)
+    assert fired == ["rank 2", "rank 1, first", "rank 1, second", "rank 0, first", "rank 0, second"]
+
+
 def test_run_until_stops_exactly_at_the_deadline():
     loop = SimLoop()
     fired: list[int] = []

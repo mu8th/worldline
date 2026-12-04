@@ -11,8 +11,9 @@ one complete run:
 The :class:`Plan` is plain data: a fault schedule, a list of client operations,
 a duration and network settings. ``run(seed)`` uses the plan the seed implies;
 ``run(seed, plan)`` uses the plan it is given. That second form is what makes
-shrinking and interactive fault injection possible: keep the seed (so the
-network draws the same delays), change the plan, see what happens.
+shrinking and interactive fault injection possible: keep the seed (the run
+then stays the same up to the first moment the two plans differ), change the
+plan, see what happens.
 
 Exploring, shrinking, the CLI and the JSON API all work on this interface and
 know nothing about any particular system.
@@ -26,8 +27,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .disk import DiskConfig
-from .faults import CHAOS, Fault, FaultProfile, generate, install, schedule_from_json
-from .faults import apply as apply_fault
+from .faults import CHAOS, Fault, FaultProfile, generate, install, install_one, schedule_from_json
 from .history import Op
 from .loop import STEPS
 from .network import NetConfig
@@ -52,7 +52,7 @@ class Plan:
     def to_json(self) -> dict[str, Any]:
         return {
             "faults": [fault.to_json() for fault in self.faults],
-            "ops": [list(op) for op in self.ops],
+            "ops": [_op_to_json(op) for op in self.ops],
             "duration_us": self.duration_us,
             "net": {
                 "latency_us": list(self.net.latency_us),
@@ -63,22 +63,29 @@ class Plan:
 
     @staticmethod
     def from_json(data: dict[str, Any]) -> Plan:
-        net = data.get("net") or {}
-        defaults = NetConfig()
+        """Read a plan as :meth:`to_json` writes it. Every field is required: a
+        default here would be the kernel's, not the scenario's, and would
+        quietly change the network or the length of the run."""
+        net = data["net"]
         return Plan(
-            faults=tuple(schedule_from_json(data.get("faults") or [])),
-            ops=tuple(_op_from_json(op) for op in data.get("ops") or []),
-            duration_us=int(data.get("duration_us", 3_000_000)),
+            faults=tuple(schedule_from_json(data["faults"])),
+            ops=tuple(_op_from_json(op) for op in data["ops"]),
+            duration_us=int(data["duration_us"]),
             net=NetConfig(
-                latency_us=tuple(net.get("latency_us", defaults.latency_us)),
-                drop_rate=float(net.get("drop_rate", defaults.drop_rate)),
-                duplicate_rate=float(net.get("duplicate_rate", defaults.duplicate_rate)),
+                latency_us=tuple(net["latency_us"]),
+                drop_rate=float(net["drop_rate"]),
+                duplicate_rate=float(net["duplicate_rate"]),
             ),
         )
 
     def with_(self, **changes: Any) -> Plan:
         """A copy with some fields replaced."""
         return replace(self, **changes)
+
+
+def _op_to_json(op: PlannedOp) -> list[Any]:
+    at_us, client, kind, key, arg = op
+    return [at_us, client, kind, key, list(arg) if isinstance(arg, tuple) else arg]
 
 
 def _op_from_json(op: Sequence[Any]) -> PlannedOp:
@@ -239,7 +246,7 @@ class Session:
         # were added, which is the order a fresh run of this plan fires them.
         faults = sorted((*self.plan.faults, fault), key=lambda f: f.at_us)
         self.plan = self.plan.with_(faults=tuple(faults))
-        self.world.at(fault.at_us, apply_fault, self.world, fault)
+        install_one(self.world, fault)
 
     def advance(self, until_us: int | None = None) -> RunResult:
         """Run up to ``until_us`` (default: the plan's full duration)."""
@@ -273,7 +280,10 @@ class Session:
             stats=world.stats(),
             summary=self.scenario.summarize(world, self.state),
             names={pid: proc.name for pid, proc in world.procs.items()},
-            trace=world.trace.events if keep else None,
+            # A copy: closing the world runs the callbacks still due at this
+            # instant, and what they record must not join a trace whose
+            # fingerprint has been taken.
+            trace=list(world.trace.events) if keep else None,
             history=list(world.history.ops) if keep else None,
         )
 
