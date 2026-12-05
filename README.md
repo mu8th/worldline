@@ -222,6 +222,7 @@ VIOLATION  leader-completeness at 965.775 ms
     leader             3
     term               3
     index              7
+    entry              c3's get x
     entry_term         1
     committed_by       1
     committed_in_term  1

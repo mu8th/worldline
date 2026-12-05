@@ -180,6 +180,7 @@ def test_the_checker_sees_a_leader_without_a_committed_entry():
     assert violation.kind == LEADER_COMPLETENESS
     assert violation.evidence["leader"] == 1 and violation.evidence["index"] == 1
     assert violation.evidence["committed_by"] == 0 and violation.evidence["elected_us"] == 5_000
+    assert violation.evidence["entry"] == "c1's put x=7"
     assert "c1's put x=7 of term 1" in violation.detail
 
 

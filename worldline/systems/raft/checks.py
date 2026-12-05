@@ -111,17 +111,21 @@ class RaftChecker:
     def _name(self, pid: int) -> str:
         return self._world.procs[pid].name
 
-    def _describe(self, entry: Entry) -> str:
+    def _command(self, entry: Entry) -> str:
+        """What an entry asks for: ``c4's put x=42``, or ``a no-op``."""
         command = entry.command
         if command is None:
-            return f"a no-op of term {entry.term}"
+            return "a no-op"
         if command.kind == PUT:
             what = f"put {command.key}={command.arg}"
         elif command.kind == CAS:
             what = f"cas {command.key} {command.arg[0]}->{command.arg[1]}"
         else:
             what = f"{command.kind} {command.key}"
-        return f"{self._name(command.client_id)}'s {what} of term {entry.term}"
+        return f"{self._name(command.client_id)}'s {what}"
+
+    def _describe(self, entry: Entry) -> str:
+        return f"{self._command(entry)} of term {entry.term}"
 
     # ── Elections ─────────────────────────────────────────────────────────
 
@@ -222,6 +226,7 @@ class RaftChecker:
                 leader=pid,
                 term=term,
                 index=index,
+                entry=self._command(commit.entry),
                 entry_term=commit.entry.term,
                 committed_by=commit.pid,
                 committed_in_term=commit.term,
