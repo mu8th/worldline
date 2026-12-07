@@ -25,7 +25,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import heapq
-from asyncio import events
+from asyncio import events, tasks
 from collections.abc import Callable
 from typing import Any
 
@@ -185,8 +185,14 @@ class SimLoop(asyncio.AbstractEventLoop):
             raise RuntimeError("this SimLoop is already running")
         # A simulation may be started from inside a real event loop (a web
         # handler, a notebook). Remember that loop and restore it afterwards;
-        # it is simply paused while the simulation runs to completion.
+        # it is simply paused while the simulation runs to completion. So is
+        # the task that made the call: since Python 3.14 asyncio allows one
+        # running task per thread, not one per loop, and would refuse to step
+        # any task of the simulation while that one still counts as running.
         outer = events._get_running_loop()
+        outer_task = tasks.current_task(outer) if outer is not None else None
+        if outer_task is not None:
+            tasks._leave_task(outer, outer_task)
         events._set_running_loop(self)
         self._running = True
         self._stopping = False
@@ -235,6 +241,8 @@ class SimLoop(asyncio.AbstractEventLoop):
         finally:
             self._running = False
             events._set_running_loop(outer)
+            if outer_task is not None:
+                tasks._enter_task(outer, outer_task)
 
     def run_forever(self) -> None:
         self.run_until(None)
