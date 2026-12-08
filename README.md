@@ -335,7 +335,7 @@ where order comes from outside (the members of a partition). Three test files
 run a scenario in subprocesses with different hash seeds and require the same
 fingerprint.
 
-**TaskGroup cancels its children in set order.** In CPython 3.11 and 3.12,
+**TaskGroup cancels its children in set order.** In CPython 3.11 through 3.14,
 `asyncio.TaskGroup` keeps its tasks in a set, and when one child fails it
 cancels the others in the set's iteration order. A task's default hash comes
 from its memory address. The same program, a group of eight sleeping workers
@@ -550,12 +550,13 @@ WORLDLINE_SOAK=1 python -m pytest
 ruff check .
 ```
 
-The default suite runs 247 tests and skips the 14 soak tests; it takes about a
+The default suite runs 251 tests and skips the 14 soak tests; it takes about a
 minute on the machine above. `WORLDLINE_SOAK=1` runs the soak tests too, with
-thousands of seeds where the default runs hundreds; all 261 tests take about
+thousands of seeds where the default runs hundreds; all 265 tests take about
 12 minutes there.
 
-CI runs the lint and the tests on Python 3.11 and 3.12, and the soak on 3.12.
+CI runs the lint and the tests on Python 3.11, 3.12, 3.13 and 3.14, and the
+soak on 3.12.
 
 ## License
 

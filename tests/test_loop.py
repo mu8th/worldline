@@ -232,12 +232,89 @@ def test_running_inside_another_loop_restores_it():
 
     async def outer():
         before = asyncio.get_running_loop()
+        me = asyncio.current_task()
         value = SimLoop().run_until_complete(inner())
         assert asyncio.get_running_loop() is before
+        assert asyncio.current_task() is me
         await asyncio.sleep(0)
         return value
 
     assert asyncio.run(outer()) == "inner"
+
+
+def test_the_simulations_tasks_are_the_running_task_while_it_runs():
+    # Since Python 3.14 a thread has one running task, not one per loop: the
+    # task that starts a simulation has to step aside for the simulation's own.
+    seen = []
+
+    async def inner():
+        seen.append(asyncio.current_task())
+        await asyncio.sleep(1)
+        seen.append(asyncio.current_task())
+
+    async def outer():
+        sim = SimLoop()
+        sim.run_until_complete(inner())
+        return asyncio.current_task(), sim
+
+    me, sim = asyncio.run(outer())
+    assert seen[0] is seen[1] and seen[0] is not me and seen[0].get_loop() is sim
+    assert sim.errors == []
+
+
+def test_a_simulation_that_fails_still_hands_the_thread_back():
+    async def stuck():
+        await asyncio.get_running_loop().create_future()
+
+    async def outer():
+        me = asyncio.current_task()
+        with pytest.raises(RuntimeError, match="idle"):
+            SimLoop().run_until_complete(stuck())
+        assert asyncio.current_task() is me
+        await asyncio.sleep(0)  # the outer loop can still step this task
+        return "outer"
+
+    assert asyncio.run(outer()) == "outer"
+
+
+def test_running_from_a_plain_callback_of_another_loop():
+    # No task is running when a callback starts the simulation, so there is
+    # none to set aside and none to put back.
+    async def inner():
+        await asyncio.sleep(5)
+        return "inner"
+
+    async def outer():
+        loop = asyncio.get_running_loop()
+        done = loop.create_future()
+
+        def start():
+            try:
+                done.set_result(SimLoop().run_until_complete(inner()))
+            except Exception as exc:
+                done.set_exception(exc)
+
+        loop.call_soon(start)
+        value = await done
+        assert asyncio.get_running_loop() is loop
+        return value
+
+    assert asyncio.run(outer()) == "inner"
+
+
+def test_a_simulation_can_run_inside_a_simulation():
+    async def inner():
+        await asyncio.sleep(2)
+        return asyncio.get_running_loop().time()
+
+    async def outer():
+        await asyncio.sleep(1)
+        inner_time = SimLoop().run_until_complete(inner())
+        await asyncio.sleep(1)
+        return inner_time, asyncio.get_running_loop().time()
+
+    # Each loop keeps its own clock: two seconds pass in each.
+    assert run(outer())[0] == (2.0, 2.0)
 
 
 def _interleaving(seed: int | None) -> list[int]:
