@@ -458,7 +458,11 @@ changes were measured at about 7% faster together, with unchanged
 fingerprints: calling only the observers that want an event's kind, hashing the
 trace lazily, and a plain loop in `Disk.dirty`. They have not been applied.
 
-Exploration spreads seeds over worker processes. A worker is given the
+Exploration spreads seeds over worker processes, each a fresh interpreter
+("spawn") on every platform. Forking starts faster on Linux, but a fork taken
+while another thread holds a lock can leave a worker waiting forever: Python
+warns about it, and a CI run on Linux passed every test and then never
+exited. A worker is given the
 scenario's module and name rather than the object, because pickling a scenario
 breaks as soon as it holds a closure, and the worker must import the module
 anyway. Seeds go out in batches sized to take about 20 ms, two batches per

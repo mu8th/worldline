@@ -242,10 +242,18 @@ def _start_pool(scenario: Scenario, workers: int) -> Executor | None:
     try:
         # Imported here because it cannot be imported at all on a platform
         # without processes (CPython compiled to WebAssembly).
+        import multiprocessing
         from concurrent.futures import ProcessPoolExecutor
 
-        pool = ProcessPoolExecutor(max_workers=workers)
-    except (ImportError, NotImplementedError, OSError):
+        # Workers are always started with "spawn": a fresh interpreter that
+        # imports the scenario's module. Linux would otherwise fork (it did by
+        # default before Python 3.14), and a fork copies the parent's locks in
+        # whatever state its other threads hold them. A pool released a moment
+        # ago still has such a thread, so a second exploration could start a
+        # worker that waits forever, and this process then never exits.
+        pool = ProcessPoolExecutor(max_workers=workers,
+                                   mp_context=multiprocessing.get_context("spawn"))
+    except (ImportError, NotImplementedError, OSError, ValueError):
         return None
     try:
         found = pool.submit(_can_find, type(scenario).__module__, scenario.name).result()
