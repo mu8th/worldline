@@ -556,7 +556,9 @@ def test_handle_answers_in_json_and_turns_every_failure_into_an_error():
         ("run", None, "the payload must be a string of JSON, not NoneType"),
         ("run", "{", "the payload is not valid JSON: Expecting property name"),
         ("run", '{"seed": NaN}', "the payload is not valid JSON: NaN is not a JSON value"),
-        ("run", "[" * 100_000, "the payload is not valid JSON: it is nested too deeply"),
+        # How far the json module reads into this before giving up depends on
+        # the Python version and the platform's stack, and so does its reason.
+        ("run", "[" * 100_000, "the payload is not valid JSON: "),
         ("run", " " * 1_000_001, "the payload is 1,000,001 characters long; at most 1,000,000"),
         ("run", "[]", "the request must be an object, not an array"),
         ("run", '{"scenario": "counter-lost-update", "seed": -1}', "seed must be between 0"),
@@ -566,3 +568,13 @@ def test_handle_answers_in_json_and_turns_every_failure_into_an_error():
     for command, payload, message in failures:
         reply = json.loads(api.handle(command, payload))
         assert list(reply) == ["error"] and reply["error"].startswith(message), reply
+
+
+def test_a_payload_the_json_module_cannot_descend_into_says_so(monkeypatch):
+    def give_up(*args, **kwargs):
+        raise RecursionError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(api.json, "loads", give_up)
+        answer = api.handle("run", "[[1]]")
+    assert json.loads(answer) == {"error": "the payload is not valid JSON: it is nested too deeply"}

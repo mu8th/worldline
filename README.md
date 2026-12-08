@@ -550,9 +550,9 @@ WORLDLINE_SOAK=1 python -m pytest
 ruff check .
 ```
 
-The default suite runs 251 tests and skips the 14 soak tests; it takes about a
+The default suite runs 252 tests and skips the 14 soak tests; it takes about a
 minute on the machine above. `WORLDLINE_SOAK=1` runs the soak tests too, with
-thousands of seeds where the default runs hundreds; all 265 tests take about
+thousands of seeds where the default runs hundreds; all 266 tests take about
 12 minutes there.
 
 CI runs the lint and the tests on Python 3.11, 3.12, 3.13 and 3.14, and the
